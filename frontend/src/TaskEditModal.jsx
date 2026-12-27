@@ -1,92 +1,115 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
+import { X } from 'lucide-react';
+import { ModalOverlay } from './ui';
+import { useDialogo } from './useDialogo';
+
+const MotionDiv = motion.div;
+
+// "AAAA-MM-DD HH:mm" -> "AAAA-MM-DDTHH:mm" (formato do input datetime-local)
+const paraInput = (valor) => {
+  if (!valor) return '';
+  const v = valor.replace(' ', 'T');
+  return /T\d{2}:\d{2}/.test(v) ? v.slice(0, 16) : `${v.slice(0, 10)}T09:00`;
+};
 
 export default function TaskEditModal({ tarefa = {}, categorias = [], onClose, onSave }) {
   const isEditing = !!tarefa.id;
   const [titulo, setTitulo] = useState(tarefa.titulo || '');
   const [descricao, setDescricao] = useState(tarefa.descricao || '');
   const [prioridade, setPrioridade] = useState(tarefa.prioridade || 'media');
-  const [categoriaId, setCategoriaId] = useState(tarefa.categoria_id || (categorias.length > 0 ? categorias[0].id : ''));
+  const [categoriaId, setCategoriaId] = useState(() => {
+    if (tarefa.categoria_id && categorias.some(c => String(c.id) === String(tarefa.categoria_id))) return tarefa.categoria_id;
+    if (isEditing) return '';
+    return categorias.length > 0 ? categorias[0].id : '';
+  });
   const [tagsInput, setTagsInput] = useState(tarefa.tags ? tarefa.tags.join(', ') : '');
-  const [dataLimite, setDataLimite] = useState(tarefa.data_limite ? (tarefa.data_limite.includes(' ') ? tarefa.data_limite.replace(' ', 'T') : tarefa.data_limite) : '');
+  const [dataLimite, setDataLimite] = useState(paraInput(tarefa.data_limite));
+  const [salvando, setSalvando] = useState(false);
 
-  const handleSave = (e) => {
+  const dialogRef = useDialogo(true, onClose);
+
+  const handleSave = async (e) => {
     e.preventDefault();
-    const tagsArray = tagsInput.split(',').map(t => t.trim()).filter(Boolean);
-    onSave({
-      id: tarefa.id,
-      titulo,
-      descricao,
-      prioridade,
-      categoria_id: categoriaId,
-      tags: tagsArray,
-      data_limite: dataLimite ? dataLimite.replace('T', ' ') : null
-    });
+    if (!titulo.trim() || salvando) return;
+    const tagsArray = [...new Set(tagsInput.split(',').map(t => t.trim()).filter(Boolean))];
+    setSalvando(true);
+    try {
+      await onSave({
+        id: tarefa.id,
+        titulo: titulo.trim(),
+        descricao,
+        prioridade,
+        categoria_id: categoriaId || null,
+        tags: tagsArray,
+        data_limite: dataLimite ? dataLimite.replace('T', ' ') : null
+      });
+    } finally {
+      setSalvando(false);
+    }
   };
 
   return (
-    <div style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      background: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(10px)',
-      display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000
-    }}>
-      <motion.div 
+    <ModalOverlay onClose={onClose} labelledBy="task-modal-title">
+      <MotionDiv
+        ref={dialogRef}
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="glass-panel" 
-        style={{ padding: 'clamp(1.2rem, 5vw, 2rem)', width: '100%', maxWidth: '500px', margin: '0 1rem', maxHeight: '90vh', overflowY: 'auto' }}
+        className="glass-panel modal-box"
       >
-        <h2 style={{ marginBottom: '1.5rem', fontWeight: 300 }}>{isEditing ? 'Editar' : 'Nova'} <span style={{ fontWeight: 700 }}>Tarefa</span></h2>
-        
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <input 
-            type="text" placeholder="Título" value={titulo} onChange={(e) => setTitulo(e.target.value)} required
-            style={{ width: '100%' }}
-          />
+        <div className="modal-header">
+          <h2 id="task-modal-title" style={{ fontWeight: 300 }}>{isEditing ? 'Editar' : 'Nova'} <span style={{ fontWeight: 700 }}>Tarefa</span></h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar"><X size={20} /></button>
+        </div>
 
-          <input 
-            type="datetime-local" value={dataLimite} onChange={(e) => setDataLimite(e.target.value)}
-            style={{ width: '100%' }}
-          />
-          
-          <textarea 
-            placeholder="Descrição da Tarefa..." value={descricao} onChange={(e) => setDescricao(e.target.value)}
-            style={{ width: '100%', minHeight: '80px', fontFamily: 'inherit' }}
-          />
-          
-          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-            <select 
-              value={prioridade} onChange={(e) => setPrioridade(e.target.value)}
-              style={{ flex: '1 1 120px' }}
-            >
-              <option value="urgente">Urgente</option>
-              <option value="media">Média</option>
-              <option value="baixa">Baixa</option>
-            </select>
-            
-            <select 
-              value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}
-              style={{ flex: '1 1 120px' }}
-            >
-              {categorias.map(c => (
-                  <option key={c.id} value={c.id}>{c.nome}</option>
-              ))}
-              {/* Fallback caso Reunião não esteja na lista vinda do banco */}
-              {!categorias.some(c => c.nome === 'Reunião') && <option value="reuniao_fallback">Reunião</option>}
-            </select>
+        <form onSubmit={handleSave} className="form-stack">
+          <div>
+            <label htmlFor="task-titulo" className="form-label">Título</label>
+            <input id="task-titulo" data-autofocus type="text" placeholder="O que precisa ser feito?" value={titulo} onChange={(e) => setTitulo(e.target.value)} required maxLength={200} style={{ width: '100%' }} />
           </div>
 
-          <input 
-            type="text" placeholder="Tags (separadas por vírgula)" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)}
-            style={{ width: '100%' }}
-          />
+          <div>
+            <label htmlFor="task-prazo" className="form-label">Prazo</label>
+            <input id="task-prazo" type="datetime-local" value={dataLimite} onChange={(e) => setDataLimite(e.target.value)} style={{ width: '100%' }} />
+          </div>
 
-          <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem', flexWrap: 'wrap' }}>
-            <button type="button" onClick={onClose} style={{ flex: '1 1 120px', background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-primary)', padding: '1rem', borderRadius: 'var(--radius-sm)', cursor: 'pointer' }}>Cancelar</button>
-            <button type="submit" style={{ flex: '1 1 120px', background: 'var(--accent-color)', color: 'var(--text-inverse)', fontWeight: 600, padding: '1rem', borderRadius: 'var(--radius-sm)', border: 'none', cursor: 'pointer' }}>{isEditing ? 'Salvar' : 'Criar'}</button>
+          <div>
+            <label htmlFor="task-desc" className="form-label">Descrição</label>
+            <textarea id="task-desc" placeholder="Detalhes da tarefa..." value={descricao} onChange={(e) => setDescricao(e.target.value)} maxLength={2000} style={{ width: '100%', minHeight: '80px' }} />
+          </div>
+
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 140px' }}>
+              <label htmlFor="task-prioridade" className="form-label">Prioridade</label>
+              <select id="task-prioridade" value={prioridade} onChange={(e) => setPrioridade(e.target.value)} style={{ width: '100%' }}>
+                <option value="urgente">Urgente</option>
+                <option value="media">Média</option>
+                <option value="baixa">Baixa</option>
+              </select>
+            </div>
+
+            <div style={{ flex: '1 1 140px' }}>
+              <label htmlFor="task-categoria" className="form-label">Categoria</label>
+              <select id="task-categoria" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} style={{ width: '100%' }}>
+                <option value="">Sem categoria</option>
+                {categorias.map(c => (
+                  <option key={c.id} value={c.id}>{c.nome}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="task-tags" className="form-label">Tags</label>
+            <input id="task-tags" type="text" placeholder="Separadas por vírgula" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} style={{ width: '100%' }} />
+          </div>
+
+          <div className="btn-row" style={{ marginTop: '0.5rem' }}>
+            <button type="button" onClick={onClose} className="btn btn-ghost">Cancelar</button>
+            <button type="submit" className="btn btn-primary" disabled={salvando}>{salvando ? 'Salvando...' : isEditing ? 'Salvar' : 'Criar'}</button>
           </div>
         </form>
-      </motion.div>
-    </div>
+      </MotionDiv>
+    </ModalOverlay>
   );
 }

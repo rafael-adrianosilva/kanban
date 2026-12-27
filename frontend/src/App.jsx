@@ -1,34 +1,43 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { signOut } from 'firebase/auth';
 import LavaLamp from './LavaLamp';
 import LoginBoard from './LoginBoard';
 import GlassDashboard from './GlassDashboard';
 import Profile from './Profile';
+import { UIHost } from './ui';
+import { toast } from './feedback';
+import { aplicarAparencia } from './utils';
+import { auth } from './firebase';
+import { TOKEN_KEY, SESSAO_EXPIRADA_EVENT } from './api';
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import { Analytics } from '@vercel/analytics/react';
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(() => !!localStorage.getItem(TOKEN_KEY));
   const [currentView, setCurrentView] = useState('dashboard'); // 'dashboard' ou 'profile'
 
-  useEffect(() => {
-    const token = localStorage.getItem('zengrid_token');
-    const tema_salvo = localStorage.getItem('zengrid_tema') || 'theme-original';
-    const fonte_salva = localStorage.getItem('zengrid_fonte') || 'font-inter';
+  useEffect(() => { aplicarAparencia(); }, []);
 
-    document.body.className = `${tema_salvo} ${fonte_salva}`;
-
-    if (token) {
-      setIsAuthenticated(true);
-    }
+  // Logout único: remove só o token (preferências de tema/cores continuam) e sai do Firebase
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    signOut(auth).catch(() => {});
+    setIsAuthenticated(false);
+    setCurrentView('dashboard');
   }, []);
+
+  useEffect(() => {
+    const onExpirada = () => {
+      toast('Sua sessão expirou. Entre novamente.', 'erro');
+      handleLogout();
+    };
+    window.addEventListener(SESSAO_EXPIRADA_EVENT, onExpirada);
+    return () => window.removeEventListener(SESSAO_EXPIRADA_EVENT, onExpirada);
+  }, [handleLogout]);
 
   const handleLoginSuccess = () => {
     setIsAuthenticated(true);
     setCurrentView('dashboard');
-  };
-
-  const handleLogout = () => {
-    setIsAuthenticated(false);
   };
 
   return (
@@ -36,16 +45,17 @@ function App() {
       <SpeedInsights />
       <Analytics />
       <LavaLamp />
+      <UIHost />
 
       {isAuthenticated ? (
         <div className="animate-fade-in">
           {currentView === 'profile' ? (
-            <Profile 
-              onBackToDashboard={() => setCurrentView('dashboard')} 
-              onLogout={handleLogout} 
+            <Profile
+              onBackToDashboard={() => setCurrentView('dashboard')}
+              onLogout={handleLogout}
             />
           ) : (
-            <GlassDashboard 
+            <GlassDashboard
               onNavigateToProfile={() => setCurrentView('profile')}
               onLogout={handleLogout}
             />

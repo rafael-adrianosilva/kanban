@@ -1,184 +1,243 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { updateTarefa, deleteTarefa } from './api';
-import { Check, Trash2, Edit3, Move, ArrowRight, Clock } from 'lucide-react';
+import { Check, Trash2, Edit3, Move, Clock, AlertTriangle } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import MeetingTimer from './MeetingTimer';
+import { confirmar, confirmarExclusaoTarefa, toast, toastErro } from './feedback';
+import { formatarPrazo, estaAtrasada, ehReuniao, parseLocalDate, corTextoContraste } from './utils';
 
-const TaskCardVisual = React.forwardRef(({ tarefa, index, onUpdate, onEdit, provided, snapshot }, ref) => {
-  const isReuniaoConcluida = tarefa.categoria_nome === 'Reunião' && tarefa.status === 'concluida';
+const LIMITE_CONCLUIDAS = 10;
 
-  const toggleStatus = async () => {
-    const novoStatus = tarefa.status === 'pendente' ? 'concluida' : 'pendente';
-    await updateTarefa(tarefa.id, { status: novoStatus });
-    onUpdate();
-  };
+const QUADRANTES = [
+  { id: 'Fazer Agora', desc: 'Alta prioridade. Impacto imediato.', color: 'var(--priority-urgent)', prioridade: 'urgente' },
+  { id: 'Agendar / Focar', desc: 'Média prioridade. Estratégico.', color: 'var(--priority-medium)', prioridade: 'media' },
+  { id: 'Delegar / Depois', desc: 'Baixa prioridade. Menos impacto.', color: 'var(--priority-low)', prioridade: 'baixa' },
+  { id: 'Concluídas', desc: 'Sucesso e histórico recente.', color: 'var(--priority-done)', concluida: true },
+];
 
-  const handleDelete = async () => {
-    if (tarefa.categoria_nome === 'Reunião') {
-      const confirmacao = prompt('Para excluir uma tarefa de Reunião, digite "desejo excluir":');
-      if (confirmacao !== 'desejo excluir') {
-        alert('Exclusão cancelada. Você deve digitar exatamente "desejo excluir".');
-        return;
-      }
-    } else {
-      if (!window.confirm('Tem certeza que deseja excluir esta tarefa?')) return;
-    }
-    
-    await deleteTarefa(tarefa.id);
-    onUpdate();
-  };
+const getPriorityColor = (tarefa) => {
+  if (tarefa.status === 'concluida') return 'var(--priority-done)';
+  switch (tarefa.prioridade) {
+    case 'urgente': return 'var(--priority-urgent)';
+    case 'media': return 'var(--priority-medium)';
+    case 'baixa': return 'var(--priority-low)';
+    default: return 'var(--text-secondary)';
+  }
+};
 
-  const getPriorityColor = () => {
-    if (tarefa.status === 'concluida') return 'var(--priority-done)';
-    switch(tarefa.prioridade) {
-      case 'urgente': return 'var(--priority-urgent)';
-      case 'media': return 'var(--priority-medium)';
-      case 'baixa': return 'var(--priority-low)';
-      default: return 'var(--text-secondary)';
-    }
-  };
+const TaskCardVisual = React.forwardRef(({ tarefa, onAlterar, onExcluir, onEdit, provided, snapshot }, ref) => {
+  const isReuniaoConcluida = ehReuniao(tarefa) && tarefa.status === 'concluida';
+  const atrasada = estaAtrasada(tarefa);
+  const [showMoveMenu, setShowMoveMenu] = useState(false);
+  const menuRef = useRef(null);
 
-  const [showMoveMenu, setShowMoveMenu] = React.useState(false);
+  // Fecha o menu "Mover" ao clicar fora ou apertar Esc
+  useEffect(() => {
+    if (!showMoveMenu) return;
+    const fechar = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) setShowMoveMenu(false); };
+    const esc = (e) => { if (e.key === 'Escape') setShowMoveMenu(false); };
+    document.addEventListener('mousedown', fechar);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', fechar); document.removeEventListener('keydown', esc); };
+  }, [showMoveMenu]);
 
-  const moveTask = async (novaPrioridade, novoStatus) => {
-    await updateTarefa(tarefa.id, { prioridade: novaPrioridade, status: novoStatus });
+  const toggleStatus = () => onAlterar(tarefa, { status: tarefa.status === 'pendente' ? 'concluida' : 'pendente' });
+
+  const moveTask = (novaPrioridade, novoStatus) => {
     setShowMoveMenu(false);
-    onUpdate();
+    onAlterar(tarefa, { prioridade: novaPrioridade, status: novoStatus });
   };
+
+  const classes = ['task-card', snapshot.isDragging && 'dragging-task', tarefa.status === 'concluida' && 'task-card-done'].filter(Boolean).join(' ');
 
   return (
-    <div 
+    <div
       ref={ref}
       {...provided.draggableProps}
       {...provided.dragHandleProps}
-      className={`glass-panel-lite task-card ${snapshot.isDragging ? "dragging-task" : ""}`}
-      style={{ 
-        padding: '1.2rem', 
-        marginBottom: '1rem', 
-        borderLeft: `6px solid ${getPriorityColor()}`,
-        opacity: tarefa.status === 'concluida' && !snapshot.isDragging ? 0.6 : 1,
-        background: snapshot.isDragging ? 'var(--glass-bg)' : 'rgba(255, 255, 255, 0.7)',
-        position: 'relative',
-        borderRadius: 'var(--radius-md)',
-        border: snapshot.isDragging ? '2px solid var(--accent-color)' : '1px solid transparent',
-        transition: snapshot.isDragging ? 'none' : 'transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-        ...provided.draggableProps.style
-      }}
+      className={classes}
+      style={{ borderLeft: `6px solid ${getPriorityColor(tarefa)}`, ...provided.draggableProps.style }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div style={{ flex: 1, paddingRight: '1rem' }}>
-          <h4 style={{ margin: '0 0 0.4rem 0', fontSize: '1.05rem', textDecoration: tarefa.status === 'concluida' ? 'line-through' : 'none', color: 'var(--text-primary)' }}>
+        <div style={{ flex: 1, paddingRight: '1rem', minWidth: 0 }}>
+          <h4 className="task-title" style={{ textDecoration: tarefa.status === 'concluida' ? 'line-through' : 'none' }}>
             {tarefa.titulo}
           </h4>
 
-          {/* Categoria e Tags abaixo do nome */}
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.6rem' }}>
-              {tarefa.categoria_nome && (
-                <span className="category-label" style={{ background: tarefa.categoria_cor, color: 'var(--text-inverse)', padding: '3px 8px', borderRadius: '12px', fontSize: '0.7rem', fontWeight: 600, maxWidth: '120px' }}>
-                    {tarefa.categoria_nome}
-                </span>
+            {tarefa.categoria_nome && (
+              <span className="category-label category-chip" style={{ background: tarefa.categoria_cor, color: corTextoContraste(tarefa.categoria_cor) }}>
+                {tarefa.categoria_nome}
+              </span>
             )}
             {tarefa.tags && tarefa.tags.map((tg, idx) => (
-                <span key={idx} style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                    #{tg}
-                </span>
+              <span key={idx} className="tag-chip">#{tg}</span>
             ))}
           </div>
 
-          {tarefa.descricao && (
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.8rem', lineHeight: '1.4' }}>{tarefa.descricao}</p>
-          )}
-          
+          {tarefa.descricao && <p className="task-desc">{tarefa.descricao}</p>}
+
           <div style={{ display: 'flex', gap: '0.8rem', flexWrap: 'wrap', alignItems: 'center' }}>
             {tarefa.data_limite && (
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Clock size={12} /> {new Date(tarefa.data_limite).toLocaleDateString('pt-BR', {timeZone: 'UTC'})}
+              <span className={`task-date ${atrasada ? 'task-date-late' : ''}`}>
+                <Clock size={12} aria-hidden="true" /> {formatarPrazo(tarefa.data_limite)}
               </span>
             )}
-            {tarefa.categoria_nome === 'Reunião' && tarefa.data_limite && (
-                <MeetingTimer targetDate={tarefa.data_limite} isConcluida={tarefa.status === 'concluida'} />
+            {atrasada && (
+              <span className="late-badge"><AlertTriangle size={11} aria-hidden="true" /> Atrasada</span>
+            )}
+            {ehReuniao(tarefa) && tarefa.data_limite && (
+              <MeetingTimer targetDate={tarefa.data_limite} isConcluida={tarefa.status === 'concluida'} />
             )}
           </div>
         </div>
-        
+
         {!isReuniaoConcluida && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <button onClick={toggleStatus} style={{ background: tarefa.status === 'concluida' ? 'var(--priority-low)' : 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: tarefa.status === 'concluida' ? 'var(--text-inverse)' : 'var(--text-secondary)', width: '32px', height: '32px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Check size={16} />
+            <button
+              onClick={toggleStatus}
+              className={`round-btn ${tarefa.status === 'concluida' ? 'round-btn-success' : ''}`}
+              title={tarefa.status === 'concluida' ? 'Reabrir' : 'Concluir'}
+              aria-label={tarefa.status === 'concluida' ? `Reabrir "${tarefa.titulo}"` : `Concluir "${tarefa.titulo}"`}
+            >
+              <Check size={16} />
+            </button>
+            <button onClick={() => onEdit(tarefa)} className="round-btn" title="Editar" aria-label={`Editar "${tarefa.titulo}"`}>
+              <Edit3 size={15} />
+            </button>
+            <div style={{ position: 'relative' }} ref={menuRef}>
+              <button
+                onClick={() => setShowMoveMenu(v => !v)}
+                className="round-btn round-btn-accent"
+                title="Mover para..."
+                aria-label={`Mover "${tarefa.titulo}"`}
+                aria-haspopup="menu"
+                aria-expanded={showMoveMenu}
+              >
+                <Move size={15} />
               </button>
-              <button onClick={() => onEdit(tarefa)} title="Editar" style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--text-secondary)', width: '32px', height: '32px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Edit3 size={15} />
-              </button>
-              <div style={{ position: 'relative' }}>
-                  <button onClick={() => setShowMoveMenu(!showMoveMenu)} title="Mover para..." style={{ background: 'var(--glass-bg)', border: '1px solid var(--glass-border)', color: 'var(--accent-color)', width: '32px', height: '32px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Move size={15} />
+              {showMoveMenu && (
+                <div className="glass-panel move-menu" role="menu">
+                  <p className="move-menu-title">Mover para:</p>
+                  {QUADRANTES.filter(q => !q.concluida).map(q => (
+                    <button key={q.id} role="menuitem" className="move-menu-item" onClick={() => moveTask(q.prioridade, 'pendente')}>
+                      <span className="dot" style={{ background: q.color }} /> {q.id}
+                    </button>
+                  ))}
+                  <button role="menuitem" className="move-menu-item" onClick={() => moveTask(tarefa.prioridade, 'concluida')}>
+                    <Check size={14} color="var(--priority-low)" /> Concluir
                   </button>
-                  {showMoveMenu && (
-                      <div className="glass-panel" style={{ position: 'absolute', right: '40px', top: '0', zIndex: 100, width: '180px', padding: '0.5rem', boxShadow: '0 10px 25px rgba(0,0,0,0.1)' }}>
-                          <p style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', padding: '0.4rem', fontWeight: 700, textTransform: 'uppercase' }}>Mover para:</p>
-                          <button onClick={() => moveTask('urgente', 'pendente')} style={{ width: '100%', textAlign: 'left', padding: '0.5rem', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem' }}>
-                              <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--priority-urgent)' }} /> Fazer Agora
-                          </button>
-                          <button onClick={() => moveTask('media', 'pendente')} style={{ width: '100%', textAlign: 'left', padding: '0.5rem', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem' }}>
-                              <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--priority-medium)' }} /> Agendar / Focar
-                          </button>
-                          <button onClick={() => moveTask('baixa', 'pendente')} style={{ width: '100%', textAlign: 'left', padding: '0.5rem', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem' }}>
-                              <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--priority-low)' }} /> Delegar / Depois
-                          </button>
-                          <button onClick={() => moveTask(tarefa.prioridade, 'concluida')} style={{ width: '100%', textAlign: 'left', padding: '0.5rem', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem' }}>
-                              <Check size={14} color="var(--priority-low)" /> Concluir
-                          </button>
-                      </div>
-                  )}
-              </div>
-              <button onClick={handleDelete} title="Excluir" style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: 'var(--priority-urgent)', width: '32px', height: '32px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Trash2 size={15} />
-              </button>
+                </div>
+              )}
+            </div>
+            <button onClick={() => onExcluir(tarefa)} className="round-btn round-btn-danger" title="Excluir" aria-label={`Excluir "${tarefa.titulo}"`}>
+              <Trash2 size={15} />
+            </button>
           </div>
         )}
       </div>
     </div>
   );
 });
+TaskCardVisual.displayName = 'TaskCardVisual';
 
-function TaskCard({ tarefa, onUpdate, onEdit, index }) {
-  const isReuniaoConcluida = tarefa.categoria_nome === 'Reunião' && tarefa.status === 'concluida';
-  
+function TaskCard({ tarefa, index, ...acoes }) {
+  const isReuniaoConcluida = ehReuniao(tarefa) && tarefa.status === 'concluida';
+
   return (
     <Draggable draggableId={tarefa.id.toString()} index={index} isDragDisabled={isReuniaoConcluida}>
-        {(provided, snapshot) => {
-           const child = (
-             <TaskCardVisual 
-                tarefa={tarefa} index={index} onUpdate={onUpdate} onEdit={onEdit} 
-                provided={provided} snapshot={snapshot} ref={provided.innerRef} 
-             />
-           );
-
-           if (snapshot.isDragging) {
-             return ReactDOM.createPortal(child, document.body);
-           }
-
-           return child;
-        }}
+      {(provided, snapshot) => {
+        const child = (
+          <TaskCardVisual tarefa={tarefa} {...acoes} provided={provided} snapshot={snapshot} ref={provided.innerRef} />
+        );
+        return snapshot.isDragging ? ReactDOM.createPortal(child, document.body) : child;
+      }}
     </Draggable>
   );
 }
 
+// Definido FORA do componente principal: assim não é recriado a cada render
+function Quadrant({ quadrante, tasks, total, animacoesAtivas, rodape, ...acoes }) {
+  const { id, desc, color } = quadrante;
+  return (
+    <Droppable droppableId={id}>
+      {(provided, snapshot) => (
+        <section
+          className={`glass-panel-lite quadrant-container ${snapshot.isDraggingOver ? 'quadrant-active' : ''} ${animacoesAtivas ? 'animate-glow' : ''}`}
+          style={{ '--glow-color': color }}
+          aria-label={`${id}: ${total} tarefa(s)`}
+        >
+          <div style={{ marginBottom: '1.5rem', position: 'relative', zIndex: 1 }}>
+            <h3 className="quadrant-title" style={{ color }}>
+              <span className="dot dot-lg" style={{ background: color, boxShadow: `0 0 10px ${color}` }} />
+              {id}
+              <span className="quadrant-count">{total}</span>
+            </h3>
+            <p className="quadrant-desc">{desc}</p>
+          </div>
+          <div ref={provided.innerRef} {...provided.droppableProps} className="quadrant-drop">
+            {tasks.map((t, idx) => (
+              <TaskCard key={t.id.toString()} index={idx} tarefa={t} {...acoes} />
+            ))}
+            {provided.placeholder}
+            {tasks.length === 0 && !snapshot.isDraggingOver && (
+              <p className="quadrant-empty">Solte tarefas aqui.</p>
+            )}
+          </div>
+          {rodape}
+        </section>
+      )}
+    </Droppable>
+  );
+}
+
 export default function EisenhowerMatrix({ tarefas: tarefasProp, onUpdate, onEditTask, animacoesAtivas }) {
-  const [tarefas, setTarefas] = React.useState(tarefasProp);
+  const [tarefas, setTarefas] = useState(tarefasProp);
+  const [tarefasOrigem, setTarefasOrigem] = useState(tarefasProp);
+  const [verTodasConcluidas, setVerTodasConcluidas] = useState(false);
 
-  // Sincroniza o estado local quando as tarefas vindas do pai mudam
-  React.useEffect(() => {
+  // Sincroniza com as tarefas do pai durante o render (padrão recomendado pelo React,
+  // evita o setState dentro de useEffect)
+  if (tarefasOrigem !== tarefasProp) {
+    setTarefasOrigem(tarefasProp);
     setTarefas(tarefasProp);
-  }, [tarefasProp]);
+  }
 
-  const quadrante1 = tarefas.filter(t => t.prioridade === 'urgente' && t.status !== 'concluida');
-  const quadrante2 = tarefas.filter(t => t.prioridade === 'media' && t.status !== 'concluida');
-  const quadrante3 = tarefas.filter(t => t.prioridade === 'baixa' && t.status !== 'concluida');
-  const quadrante4 = tarefas.filter(t => t.status === 'concluida');
+  // Atualização otimista + sincronização com o servidor
+  const alterarTarefa = async (tarefa, mudancas) => {
+    const anteriores = tarefas;
+    setTarefas(ts => ts.map(t => t.id === tarefa.id ? { ...t, ...mudancas, ...(mudancas.status === 'concluida' && t.status !== 'concluida' ? { concluido_em: new Date().toISOString() } : {}) } : t));
+    try {
+      await updateTarefa(tarefa.id, mudancas);
+      onUpdate();
+    } catch (err) {
+      setTarefas(anteriores);
+      toastErro(err, 'Erro ao atualizar a tarefa');
+    }
+  };
 
-  const onDragEnd = (result) => {
+  const excluirTarefa = async (tarefa) => {
+    if (!(await confirmarExclusaoTarefa(tarefa))) return;
+    const anteriores = tarefas;
+    setTarefas(ts => ts.filter(t => t.id !== tarefa.id));
+    try {
+      await deleteTarefa(tarefa.id);
+      toast('Tarefa excluída');
+      onUpdate();
+    } catch (err) {
+      setTarefas(anteriores);
+      toastErro(err, 'Erro ao excluir a tarefa');
+    }
+  };
+
+  const pendentes = (prioridade) => tarefas.filter(t => t.prioridade === prioridade && t.status !== 'concluida');
+  const concluidas = tarefas
+    .filter(t => t.status === 'concluida')
+    .sort((a, b) => (b.concluido_em || '').localeCompare(a.concluido_em || ''));
+  const concluidasVisiveis = verTodasConcluidas ? concluidas : concluidas.slice(0, LIMITE_CONCLUIDAS);
+
+  const onDragEnd = async (result) => {
     if (!result.destination) return;
     const { source, destination, draggableId } = result;
     if (source.droppableId === destination.droppableId) return;
@@ -186,95 +245,55 @@ export default function EisenhowerMatrix({ tarefas: tarefasProp, onUpdate, onEdi
     const tarefaTarget = tarefas.find(t => t.id.toString() === draggableId);
     if (!tarefaTarget) return;
 
-    let novoStatus = tarefaTarget.status;
-    let novaPrioridade = tarefaTarget.prioridade;
+    const destino = QUADRANTES.find(q => q.id === destination.droppableId);
+    if (!destino) return;
 
-    if (destination.droppableId === "Concluídas") {
-        // Regra para Reunião
-        if (tarefaTarget.categoria_nome === 'Reunião') {
-            const diffMinutos = (new Date(tarefaTarget.data_limite) - new Date()) / (1000 * 60);
-            
-            // Se faltar mais de 5 minutos, pergunta
-            if (diffMinutos > 5) {
-                const certeza = window.confirm(`Faltam ${Math.round(diffMinutos)} minutos para a reunião começar. Tem certeza que deseja concluí-la agora?`);
-                if (!certeza) return;
-            }
+    if (destino.concluida) {
+      if (ehReuniao(tarefaTarget) && tarefaTarget.data_limite) {
+        const inicio = parseLocalDate(tarefaTarget.data_limite);
+        const diffMinutos = inicio ? (inicio - new Date()) / (1000 * 60) : 0;
+        if (diffMinutos > 5) {
+          const ok = await confirmar({
+            titulo: 'Concluir reunião?',
+            mensagem: `Faltam ${Math.round(diffMinutos)} minutos para a reunião começar. Deseja concluí-la agora?`,
+            confirmarTexto: 'Concluir',
+            perigo: false,
+          });
+          if (!ok) return;
         }
-        novoStatus = 'concluida';
+      }
+      alterarTarefa(tarefaTarget, { status: 'concluida', prioridade: tarefaTarget.prioridade });
     } else {
-        novoStatus = 'pendente';
-        if (destination.droppableId === "Fazer Agora") novaPrioridade = 'urgente';
-        else if (destination.droppableId === "Agendar / Focar") novaPrioridade = 'media';
-        else if (destination.droppableId === "Delegar / Depois") novaPrioridade = 'baixa';
+      alterarTarefa(tarefaTarget, { status: 'pendente', prioridade: destino.prioridade });
     }
-
-    // Atualização Otimista: Muda no estado local imediatamente
-    const novasTarefas = tarefas.map(t => 
-      t.id.toString() === draggableId 
-        ? { ...t, status: novoStatus, prioridade: novaPrioridade } 
-        : t
-    );
-    setTarefas(novasTarefas);
-    
-    // Execução em segundo plano
-    updateTarefa(draggableId, { status: novoStatus, prioridade: novaPrioridade })
-      .then(() => onUpdate())
-      .catch(err => {
-        console.error("Erro ao mover tarefa:", err);
-        setTarefas(tarefasProp); // Reverte em caso de erro
-      });
   };
 
-  // Agora usa a prop vinda do GlassDashboard
-
-  const Quadrant = ({ title, desc, tasks, color }) => (
-    <Droppable droppableId={title}>
-     {(provided, snapshot) => (
-        <div 
-            className={`glass-panel-lite quadrant-container ${snapshot.isDraggingOver ? 'quadrant-active' : ''} ${animacoesAtivas ? 'animate-glow' : ''}`}
-            style={{ 
-                padding: '1.5rem', display: 'flex', flexDirection: 'column', height: '100%', minHeight: '400px',
-                background: snapshot.isDraggingOver ? 'rgba(255, 255, 255, 0.2)' : 'var(--glass-bg)',
-                '--glow-color': color,
-                ...provided.droppableProps.style
-            }}
-        >
-
-          <div style={{ marginBottom: '1.5rem', position: 'relative', zIndex: 1 }}>
-            <h3 style={{ color: color, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.2rem', fontWeight: 600 }}>
-              <div style={{ width: '12px', height: '12px', borderRadius: '50%', background: color, boxShadow: `0 0 10px ${color}` }} />
-              {title}
-            </h3>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.3rem' }}>{desc}</p>
-          </div>
-          <div 
-              ref={provided.innerRef} 
-              {...provided.droppableProps}
-              style={{ flex: 1, minHeight: '100px', overflow: 'visible', position: 'relative', zIndex: 1 }}
-          >
-              {tasks.map((t, idx) => (
-                <TaskCard key={t.id.toString()} index={idx} tarefa={t} onUpdate={onUpdate} onEdit={onEditTask} />
-              ))}
-              {provided.placeholder}
-              {tasks.length === 0 && !snapshot.isDraggingOver && (
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center', marginTop: '3rem', opacity: 0.5 }}>Solte tarefas aqui.</p>
-              )}
-          </div>
-        </div>
-      )}
-    </Droppable>
-  );
+  const acoes = { onAlterar: alterarTarefa, onExcluir: excluirTarefa, onEdit: onEditTask, animacoesAtivas };
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
-        <div style={{ 
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem', width: '100%', marginTop: '2rem'
-        }}>
-            <Quadrant title="Fazer Agora" desc="Alta prioridade. Impacto imediato." tasks={quadrante1} color="var(--priority-urgent)" />
-            <Quadrant title="Agendar / Focar" desc="Média prioridade. Estratégico." tasks={quadrante2} color="var(--priority-medium)" />
-            <Quadrant title="Delegar / Depois" desc="Baixa prioridade. Menos impacto." tasks={quadrante3} color="var(--priority-low)" />
-            <Quadrant title="Concluídas" desc="Sucesso e histórico recente." tasks={quadrante4} color="var(--priority-done)" />
-        </div>
+      <div className="matrix-grid">
+        {QUADRANTES.map(q => {
+          if (q.concluida) {
+            return (
+              <Quadrant
+                key={q.id}
+                quadrante={q}
+                tasks={concluidasVisiveis}
+                total={concluidas.length}
+                {...acoes}
+                rodape={concluidas.length > LIMITE_CONCLUIDAS && (
+                  <button className="btn btn-ghost btn-sm" style={{ marginTop: '0.5rem' }} onClick={() => setVerTodasConcluidas(v => !v)}>
+                    {verTodasConcluidas ? 'Mostrar só as recentes' : `Ver todas (${concluidas.length})`}
+                  </button>
+                )}
+              />
+            );
+          }
+          const lista = pendentes(q.prioridade);
+          return <Quadrant key={q.id} quadrante={q} tasks={lista} total={lista.length} {...acoes} />;
+        })}
+      </div>
     </DragDropContext>
   );
 }
