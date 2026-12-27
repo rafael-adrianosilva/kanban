@@ -10,9 +10,8 @@ const PORT = process.env.PORT || 3000;
 // O segredo do JWT NUNCA deve ficar no código. Configure JWT_SECRET na Vercel.
 const JWT_SECRET = process.env.JWT_SECRET || (process.env.VERCEL ? null : 'dev_only_inseguro_troque_em_producao');
 if (!JWT_SECRET) {
-    throw new Error('JWT_SECRET não configurado. Defina a variável de ambiente JWT_SECRET.');
-}
-if (!process.env.JWT_SECRET) {
+    console.error('[ERRO] JWT_SECRET não configurado. Defina a variável de ambiente JWT_SECRET na Vercel e faça um Redeploy.');
+} else if (!process.env.JWT_SECRET) {
     console.warn('[AVISO] Usando JWT_SECRET de desenvolvimento. Defina JWT_SECRET antes de publicar.');
 }
 
@@ -27,6 +26,14 @@ const SENHA_MIN = 6;
 app.set('trust proxy', 1); // necessário atrás do proxy da Vercel para req.ip
 app.use(cors());
 app.use(express.json({ limit: '100kb' }));
+
+// Sem segredo não dá para emitir nem validar logins: responde com erro claro em vez de derrubar o servidor
+app.use((req, res, next) => {
+    if (!JWT_SECRET) {
+        return res.status(500).json({ error: 'Servidor sem JWT_SECRET configurado. Defina a variável na Vercel e faça um Redeploy.' });
+    }
+    next();
+});
 
 app.use((req, res, next) => {
     console.log(`[${new Date().toLocaleTimeString()}] ${req.method} ${req.path}`);
